@@ -367,7 +367,7 @@ class Detrender(Basecamp):
             f -= mean_transit_model
             for tm in self.transit_model:
                 X2 = tm(self.time[m2]).reshape(-1, 1)
-                C += tm.var_depth * np.dot(X2, X2.T)
+                C += med ** 2 * tm.var_depth * np.dot(X2, X2.T)
                 del X2
 
         return A, B, C, mK, f, m1, m2

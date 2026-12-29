@@ -54,16 +54,19 @@ def GP(kernel, kernel_params, white=False):
             return george.GP(a ** 2 * Matern32Kernel(t ** 2))
     elif kernel == 'QuasiPeriodic':
         w, a, g, p = kernel_params
+        # NOTE: george >= 0.3 parametrizes this kernel by the log of the period
+        if OLDGEORGE:
+            k = a ** 2 * ExpSine2Kernel(g, p)
+        else:
+            k = a ** 2 * ExpSine2Kernel(g, np.log(p))
         if white:
             if OLDGEORGE:
-                return george.GP(WhiteKernel(w ** 2) +
-                                 a ** 2 * ExpSine2Kernel(g, p))
+                return george.GP(WhiteKernel(w ** 2) + k)
             else:
-                return george.GP(a ** 2 * ExpSine2Kernel(g, p),
-                                 white_noise=np.log(w ** 2),
+                return george.GP(k, white_noise=np.log(w ** 2),
                                  fit_white_noise=True)
         else:
-            return george.GP(a ** 2 * ExpSine2Kernel(g, p))
+            return george.GP(k)
     else:
         raise ValueError('Invalid value for `kernel`.')
 
@@ -140,7 +143,7 @@ def GetKernelParams(time, flux, errors, kernel='Basic', mask=[],
                   [0.5, 100.]]
     elif kernel == 'QuasiPeriodic':
         if guess is None:
-            guess = [white, amp, tau, 1., 20.]
+            guess = [white, amp, 1., 20.]
         bounds = [[0.1 * white, 10. * white],
                   [1., 10000. * amp],
                   [1e-5, 1e2],
@@ -222,10 +225,19 @@ def NegLnLike(x, time, flux, errors, kernel):
         # the poor performance on super variable stars. In most cases it means
         # the solver takes longer to converge and isn't as good at finding
         # the minimum.
-        ngr = -2 * gp.grad_lnlikelihood(flux) / np.sqrt(gp.kernel.pars)
+        grad = gp.grad_lnlikelihood(flux)
+        ngr = -2 * grad / np.sqrt(gp.kernel.pars)
+        if kernel == 'QuasiPeriodic':
+            # The kernel parameters are [w^2, a^2, gamma, period], so
+            # for gamma and the period, dlogL/dx = grad_lnlikelihood() / x
+            ngr[2:] = -grad[2:] / gp.kernel.pars[2:]
     else:
         nll = -gp.log_likelihood(flux)
-        ngr = -2 * gp.grad_log_likelihood(flux) / \
-            np.sqrt(np.exp(gp.get_parameter_vector()))
+        grad = gp.grad_log_likelihood(flux)
+        if kernel == 'QuasiPeriodic':
+            # The parameter vector is [log w^2, log a^2, gamma, log period]
+            ngr = -grad * np.array([2. / x[0], 2. / x[1], 1., 1. / x[3]])
+        else:
+            ngr = -2 * grad / np.sqrt(np.exp(gp.get_parameter_vector()))
 
     return nll, ngr
